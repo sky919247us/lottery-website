@@ -503,8 +503,8 @@ async def trigger_crawl(admin=Depends(_require_super_admin())):
 
 
 @app.post("/api/admin/crawl-preview", tags=["管理"])
-async def trigger_preview_crawl():
-    """手動觸發預告刮刮樂爬蟲"""
+async def trigger_preview_crawl(admin=Depends(_require_super_admin())):
+    """手動觸發預告刮刮樂爬蟲（僅超級管理員）"""
     logger.info("🔧 手動觸發預告爬蟲...")
     try:
         result = await run_preview_crawler()
