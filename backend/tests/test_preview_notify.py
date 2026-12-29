@@ -76,13 +76,23 @@ def test_new_preview_notifies_admin_once(env):
     assert env.notified_ids() == {"g1"}
 
 
-def test_no_repeat_after_api_failure_wipes_previews(env):
-    """台彩 API 失敗會清空預告款，恢復後不可把舊款當新款再通知"""
-    env.crawl(_card("g1"))
-    env.crawl()
-    assert env.db.query(Scratchcard).count() == 0
-    env.crawl(_card("g1"))
+def test_no_repeat_when_card_disappears_and_returns(env):
+    """單款詳情抓取失敗會讓它暫時被刪掉，恢復後不可當成新款再通知"""
+    env.crawl(_card("g1"), _card("g2"))
+    env.crawl(_card("g2"))
+    assert {c.gameId for c in env.db.query(Scratchcard)} == {"g2"}
+    env.crawl(_card("g1"), _card("g2"))
     assert len(env.sent) == 1
+
+
+def test_empty_list_keeps_upcoming_previews(env):
+    """台彩清單抓不到時，還沒上市的預告款要留著，已上市的照清"""
+    env.crawl(_card("g1"), _card("g2"))
+    env.db.query(Scratchcard).filter_by(gameId="g2").update({"issueDate": "100/01/01"})
+    env.db.commit()
+    env.crawl()
+    env.db.expire_all()
+    assert {c.gameId for c in env.db.query(Scratchcard)} == {"g1"}
 
 
 def test_only_new_card_is_sent(env):

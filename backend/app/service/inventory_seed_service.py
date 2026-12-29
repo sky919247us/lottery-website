@@ -45,7 +45,8 @@ def seed_new_release_inventory(db: Session, target_roc_date: str | None = None) 
     # 只取需要欄位 (避免載入不必要欄位, 也避開 schema drift)
     new_cards = (
         db.query(Scratchcard.id, Scratchcard.name, Scratchcard.price)
-        .filter(Scratchcard.issueDate == roc_date)
+        # 排除預告款：同一款的正式版另有一筆，兩筆都鋪會讓店家庫存重複
+        .filter(Scratchcard.issueDate == roc_date, Scratchcard.isPreview.isnot(True))
         .all()
     )
     if not new_cards:

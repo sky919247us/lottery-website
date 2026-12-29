@@ -763,6 +763,8 @@ async def run_preview_crawler() -> int:
 
     # 清理：只刪除已不在台彩預告列表中的舊預告款
     # 注意：不用名稱比對，因為台彩會重複使用相同名稱（不同系列）
+    from app.service.preview_cleanup_service import remove_preview_card
+
     db: Session = SessionLocal()
     try:
         preview_cards = db.query(Scratchcard).filter(Scratchcard.isPreview == True).all()
@@ -773,18 +775,28 @@ async def run_preview_crawler() -> int:
         for card in preview_cards:
             issue = _roc_to_tuple(card.issueDate)
             # 移除條件 (任一成立):
-            #   1. 已不在台彩當前預告列表
+            #   1. 已不在台彩當前預告列表 (清單為空時可能只是 API 失敗, 不據此刪除)
             #   2. 預計上市日已到/已過 (代表已正式上市, 正式款此時已由主爬蟲建立)
             already_launched = issue is not None and issue <= today
-            if card.gameId not in current_preview_ids or already_launched:
-                db.query(PrizeStructure).filter(PrizeStructure.scratchcardId == card.id).delete()
-                db.delete(card)
-                removed += 1
-                reason = "已上市" if already_launched else "不在預告列表"
-                logger.info(f"🗑️ 清除舊預告款: {card.name} (gameId={card.gameId}, {reason})")
+            withdrawn = bool(data) and card.gameId not in current_preview_ids
+            if not (already_launched or withdrawn):
+                continue
+
+            label = f"{card.name} (gameId={card.gameId}, {'已上市' if already_launched else '不在預告列表'})"
+            # 逐款 commit，一款失敗不拖累其他款
+            try:
+                if not remove_preview_card(db, card):
+                    logger.info(f"⏸️ 暫時保留舊預告款: {label}，還沒有正式版可承接庫存或收藏")
+                    continue
+                db.commit()
+            except Exception as e:
+                db.rollback()
+                logger.error(f"❌ 清除舊預告款失敗: {label}: {e}")
+                continue
+            removed += 1
+            logger.info(f"🗑️ 清除舊預告款: {label}")
 
         if removed:
-            db.commit()
             logger.info(f"🧹 共清除 {removed} 筆過時的預告記錄")
         # 清除列表快取, 讓預告區異動立即反映
         try:
