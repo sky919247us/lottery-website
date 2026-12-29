@@ -6,6 +6,7 @@
 
 import asyncio
 import logging
+import os
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -695,14 +696,70 @@ def _today_roc_tuple() -> tuple[int, int, int]:
     return (tw_now.year - 1911, tw_now.month, tw_now.day)
 
 
+def _notify_admin_new_previews(data: list[dict[str, Any]]) -> int:
+    """
+    把沒通知過的預告款用 LINE 推給站長（.env 的 LINE_ADMIN_USER_ID），回傳通知款數。
+    發送失敗不留紀錄，下一次爬蟲會自動重試。
+    """
+    admin_id = os.getenv("LINE_ADMIN_USER_ID", "").strip()
+    if not admin_id:
+        logger.info("[LINE] 未設定 LINE_ADMIN_USER_ID，略過新預告款通知")
+        return 0
+
+    # 已到上市日但還掛在預告清單上的款式不算新預告
+    today = _today_roc_tuple()
+    upcoming = {}
+    for card in data:
+        issue = _roc_to_tuple(card.get("issueDate", ""))
+        if issue is None or issue > today:
+            upcoming[card["gameId"]] = card
+    if not upcoming:
+        return 0
+
+    from app.model.preview_notification import PreviewNotification
+    from app.service.line_notify import notify_new_previews
+
+    db: Session = SessionLocal()
+    try:
+        notified = {
+            game_id for (game_id,) in db.query(PreviewNotification.gameId)
+            .filter(PreviewNotification.gameId.in_(upcoming))
+        }
+        new_cards = [c for game_id, c in upcoming.items() if game_id not in notified]
+        if not new_cards:
+            return 0
+
+        # 先寫紀錄再發送：同時有兩個爬蟲在跑時，後者會撞 unique 而不會重複推播
+        for card in new_cards:
+            db.add(PreviewNotification(gameId=card["gameId"], name=card["name"]))
+        db.flush()
+
+        if not notify_new_previews(admin_id, new_cards):
+            db.rollback()
+            logger.warning(f"⚠️ 新預告款 LINE 通知失敗，下次爬蟲重試（{len(new_cards)} 款）")
+            return 0
+        db.commit()
+        logger.info(f"📣 已通知站長 {len(new_cards)} 款新預告")
+        return len(new_cards)
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
 async def run_preview_crawler() -> int:
     """
-    預告爬蟲流程：抓取 + 存入 DB
+    預告爬蟲流程：抓取 + 存入 DB + 新款 LINE 通知站長
     同時清理已正式上架的舊預告記錄（名稱相同且已有正式版本的預告款）
     """
     data = await fetch_preview_scratchcards()
     if data:
         save_to_database(data)
+        try:
+            _notify_admin_new_previews(data)
+        except Exception as e:
+            logger.warning(f"⚠️ 新預告款 LINE 通知失敗（不影響爬蟲結果）: {e}")
 
     # 清理：只刪除已不在台彩預告列表中的舊預告款
     # 注意：不用名稱比對，因為台彩會重複使用相同名稱（不同系列）

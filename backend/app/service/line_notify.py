@@ -1,6 +1,6 @@
 """
 LINE Messaging API 通知服務
-用於商家審核結果通知與 PRO 到期提醒
+用於商家審核結果通知、PRO 到期提醒，以及新預告款出現時通知站長
 """
 
 import os
@@ -294,5 +294,104 @@ def notify_pro_expiring(line_user_id: str, store_name: str, days_left: int, expi
                 },
             },
         }
+    ]
+    return _send(line_user_id, messages)
+
+
+# LINE carousel 一則訊息最多 12 個 bubble
+CAROUSEL_LIMIT = 12
+
+
+def _preview_bubble(card: dict) -> dict:
+    """單一預告款的 flex bubble"""
+    rows = [("售價", f"NT${card.get('price') or 0:,}")]
+    # 預告階段台彩資料常不完整，沒有的欄位就不列
+    if card.get("maxPrize"):
+        rows.append(("頭獎", card["maxPrize"]))
+    if card.get("overallWinRate"):
+        rows.append(("總中獎率", card["overallWinRate"]))
+    if card.get("totalIssued"):
+        rows.append(("發行張數", f"{card['totalIssued']:,} 張"))
+    rows.append(("預計上市", card.get("issueDate") or "未公布"))
+
+    bubble = {
+        "type": "bubble",
+        "body": {
+            "type": "box",
+            "layout": "vertical",
+            "spacing": "sm",
+            "contents": [
+                {
+                    "type": "text",
+                    "text": "🆕 新款預告",
+                    "size": "sm",
+                    "weight": "bold",
+                    "color": "#d4af37",
+                },
+                {
+                    "type": "text",
+                    "text": card.get("name") or "未命名",
+                    "weight": "bold",
+                    "size": "xl",
+                    "wrap": True,
+                },
+            ] + [
+                {
+                    "type": "box",
+                    "layout": "baseline",
+                    "contents": [
+                        {"type": "text", "text": label, "size": "sm", "color": "#888888", "flex": 2},
+                        {"type": "text", "text": value, "size": "sm", "wrap": True, "flex": 4},
+                    ],
+                }
+                for label, value in rows
+            ],
+        },
+        "footer": {
+            "type": "box",
+            "layout": "vertical",
+            "contents": [
+                {
+                    "type": "button",
+                    "action": {
+                        "type": "uri",
+                        "label": "看網站預告區",
+                        "uri": "https://i168.win/",
+                    },
+                    "style": "primary",
+                    "color": "#0B192C",
+                }
+            ],
+        },
+    }
+
+    # LINE 只收 https 圖片，網址不合格會讓整則訊息被退件
+    image_url = card.get("imageUrl") or ""
+    if image_url.startswith("https://"):
+        bubble["hero"] = {
+            "type": "image",
+            "url": image_url,
+            "size": "full",
+            "aspectRatio": "20:13",
+            "aspectMode": "fit",
+        }
+    return bubble
+
+
+def notify_new_previews(line_user_id: str, cards: list[dict]) -> bool:
+    """新預告款通知（發給站長）。同時多款會合併成一次推播。"""
+    if not cards:
+        return False
+    names = "、".join(c.get("name") or "未命名" for c in cards)
+    messages = [
+        {
+            "type": "flex",
+            "altText": f"🆕 新款刮刮樂預告：{names}"[:400],
+            "contents": {
+                "type": "carousel",
+                "contents": [_preview_bubble(c) for c in cards[i:i + CAROUSEL_LIMIT]],
+            },
+        }
+        for i in range(0, len(cards), CAROUSEL_LIMIT)
     ]
     return _send(line_user_id, messages)

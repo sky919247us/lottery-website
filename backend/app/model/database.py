@@ -135,6 +135,7 @@ from app.model.favorite import Favorite  # noqa: F401
 from app.model.game_mechanic import GameMechanic  # noqa: F401
 from app.model.pnl_record import PnLRecord  # noqa: F401
 from app.model.unboxing import UnboxingSession, UnboxingBook  # noqa: F401
+from app.model.preview_notification import PreviewNotification  # noqa: F401
 
 
 def _create_composite_indexes():
